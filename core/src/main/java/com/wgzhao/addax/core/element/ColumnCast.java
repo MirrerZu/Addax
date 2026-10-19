@@ -169,6 +169,10 @@ class DateCast
     static String timeFormat;
     static String timeZone;
     static ZoneId timeZoner;
+    // DATE and TIME values are java.sql.Date and java.sql.Time, whose milliseconds JDBC drivers compute
+    // in the JVM default zone (and JDBC writers read back in it); rendering them in another zone moves a
+    // date to the day before or after, and a time by the offset, whenever the two zones differ
+    static ZoneId localZone;
     static DateTimeFormatter datetimeFormatter;
     static DateTimeFormatter dateFormatter;
     static DateTimeFormatter timeFormatter;
@@ -185,8 +189,9 @@ class DateCast
         // GregorianCalendar/ZoneInfo objects that DateFormatUtils allocates per call
         DateCast.timeZoner = TimeZone.getTimeZone(DateCast.timeZone).toZoneId();
         DateCast.datetimeFormatter = DateTimeFormatter.ofPattern(DateCast.datetimeFormat).withZone(DateCast.timeZoner);
-        DateCast.dateFormatter = DateTimeFormatter.ofPattern(DateCast.dateFormat).withZone(DateCast.timeZoner);
-        DateCast.timeFormatter = DateTimeFormatter.ofPattern(DateCast.timeFormat).withZone(DateCast.timeZoner);
+        DateCast.localZone = ZoneId.systemDefault();
+        DateCast.dateFormatter = DateTimeFormatter.ofPattern(DateCast.dateFormat);
+        DateCast.timeFormatter = DateTimeFormatter.ofPattern(DateCast.timeFormat).withZone(DateCast.localZone);
     }
 
     static String asString(final DateColumn column)
@@ -198,7 +203,10 @@ class DateCast
 
         Instant instant = Instant.ofEpochMilli(millis);
         return switch (column.getSubType()) {
-            case DATE -> DateCast.dateFormatter.format(instant);
+            // java.sql.Date counts days in the Julian calendar before 1582-10-15 and java.time never does,
+            // so the calendar date has to come from the Date; formatting the instant shifts older dates
+            case DATE -> DateCast.dateFormatter.format(
+                    new java.sql.Date(millis).toLocalDate().atStartOfDay(DateCast.localZone));
             case TIME -> DateCast.timeFormatter.format(instant);
             case DATETIME -> DateCast.datetimeFormatter.format(instant);
             default -> throw AddaxException
