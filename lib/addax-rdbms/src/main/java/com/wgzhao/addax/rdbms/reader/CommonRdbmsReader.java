@@ -34,6 +34,7 @@ import com.wgzhao.addax.core.element.TimestampColumn;
 import com.wgzhao.addax.core.exception.AddaxException;
 import com.wgzhao.addax.core.plugin.RecordSender;
 import com.wgzhao.addax.core.plugin.TaskPluginCollector;
+import com.wgzhao.addax.core.spi.ErrorCode;
 import com.wgzhao.addax.core.statistics.PerfRecord;
 import com.wgzhao.addax.core.util.Configuration;
 import com.wgzhao.addax.rdbms.reader.util.GetPrimaryKeyUtil;
@@ -182,6 +183,7 @@ public class CommonRdbmsReader
         private String password;
         private String jdbcUrl;
         private String mandatoryEncoding;
+        private boolean failOnConversionError;
 
         private String basicMsg;
 
@@ -235,6 +237,7 @@ public class CommonRdbmsReader
             this.jdbcUrl = readerSliceConfig.getString(Key.JDBC_URL);
 
             this.mandatoryEncoding = readerSliceConfig.getString(Key.MANDATORY_ENCODING, "");
+            this.failOnConversionError = readerSliceConfig.getBool(Key.FAIL_ON_CONVERSION_ERROR, false);
 
             basicMsg = "jdbcUrl: " + this.jdbcUrl;
         }
@@ -578,16 +581,23 @@ public class CommonRdbmsReader
         {
             Record record = recordSender.createRecord();
             Column[] columns = new Column[columnNumber];
+            int columnIndex = 1;
             try {
-                for (int i = 1; i <= columnNumber; i++) {
-                    columns[i - 1] = createColumn(rs, metaData, i);
+                for (; columnIndex <= columnNumber; columnIndex++) {
+                    columns[columnIndex - 1] = createColumn(rs, metaData, columnIndex);
                 }
-                for (Column col : columns) {
-                    record.addColumn(col);
+                for (columnIndex = 1; columnIndex <= columnNumber; columnIndex++) {
+                    record.addColumn(columns[columnIndex - 1]);
                 }
                 return record;
             }
             catch (Exception e) {
+                if (failOnConversionError) {
+                    // The factory returns an existing AddaxException unchanged, losing the column context.
+                    AddaxException failure = new AddaxException(ErrorCode.CONVERT_NOT_SUPPORT, "Failed to convert column " + columnIndex);
+                    failure.initCause(e);
+                    throw failure;
+                }
                 LOG.warn("Exception occurred while reading record: {} : {}", record, e.getMessage());
                 taskPluginCollector.collectDirtyRecord(record, e);
                 return null;
