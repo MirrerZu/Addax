@@ -34,6 +34,7 @@ import com.wgzhao.addax.core.element.TimestampColumn;
 import com.wgzhao.addax.core.exception.AddaxException;
 import com.wgzhao.addax.core.plugin.RecordSender;
 import com.wgzhao.addax.core.plugin.TaskPluginCollector;
+import com.wgzhao.addax.core.spi.ErrorCode;
 import com.wgzhao.addax.core.statistics.PerfRecord;
 import com.wgzhao.addax.core.util.Configuration;
 import com.wgzhao.addax.rdbms.reader.util.GetPrimaryKeyUtil;
@@ -190,6 +191,7 @@ public class CommonRdbmsReader
         private String mandatoryEncoding;
         private boolean hasMandatoryEncoding;
         private Charset mandatoryCharset;
+        private boolean failOnConversionError;
 
         private String basicMsg;
 
@@ -254,6 +256,7 @@ public class CommonRdbmsReader
                     this.mandatoryCharset = null;
                 }
             }
+            this.failOnConversionError = readerSliceConfig.getBool(Key.FAIL_ON_CONVERSION_ERROR, false);
 
             basicMsg = "jdbcUrl: " + this.jdbcUrl;
         }
@@ -611,13 +614,20 @@ public class CommonRdbmsReader
                 TaskPluginCollector taskPluginCollector)
         {
             Record record = recordSender.createRecord();
+            int columnIndex = 1;
             try {
-                for (int i = 1; i <= columnNumber; i++) {
-                    record.addColumn(createColumn(rs, metaData, i));
+                for (; columnIndex <= columnNumber; columnIndex++) {
+                    record.addColumn(createColumn(rs, metaData, columnIndex));
                 }
                 return record;
             }
             catch (Exception e) {
+                if (failOnConversionError) {
+                    // The factory returns an existing AddaxException unchanged, losing the column context.
+                    AddaxException failure = new AddaxException(ErrorCode.CONVERT_NOT_SUPPORT, "Failed to convert column " + columnIndex);
+                    failure.initCause(e);
+                    throw failure;
+                }
                 LOG.warn("Exception occurred while reading record: {} : {}", record, e.getMessage());
                 taskPluginCollector.collectDirtyRecord(record, e);
                 return null;

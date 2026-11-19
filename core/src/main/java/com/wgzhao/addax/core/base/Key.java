@@ -76,6 +76,8 @@ public class Key
     public static final String DRY_RUN = "dryRun";
     // The max size each batch in rdbms reading, default is 2048. numeric type
     public static final String FETCH_SIZE = "fetchSize";
+    // Fail an RDBMS reader task on the first column conversion error, default false
+    public static final String FAIL_ON_CONVERSION_ERROR = "failOnConversionError";
     // The max bytes each batch , numeric type
     public static final String BATCH_BYTE_SIZE = "batchByteSize";
     // The max number of records each batch, numeric type
