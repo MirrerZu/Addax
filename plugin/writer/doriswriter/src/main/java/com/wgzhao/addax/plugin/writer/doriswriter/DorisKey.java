@@ -76,6 +76,7 @@ public class DorisKey
     private static final String LABEL_PREFIX = "labelPrefix";
     private static final String SEQUENTIAL_LABELS = "sequentialLabels";
     private static final String STRICT_LOAD_RESULT = "strictLoadResult";
+    private static final String LOAD_REPORT = "loadReport";
     // Doris allows these characters and 128 of them in a label; a random UUID takes 36
     private static final Pattern LABEL_PREFIX_PATTERN = Pattern.compile("[-_A-Za-z0-9:]{1,90}");
 
@@ -213,6 +214,12 @@ public class DorisKey
     public boolean isStrictLoadResult()
     {
         return options.getBool(STRICT_LOAD_RESULT, false);
+    }
+
+    /** Returns the file every stream load attempt is reported to, see {@link LoadReport}; null for none. */
+    public String getLoadReport()
+    {
+        return options.getString(LOAD_REPORT, null);
     }
 
     /** Returns the loadurllist. */

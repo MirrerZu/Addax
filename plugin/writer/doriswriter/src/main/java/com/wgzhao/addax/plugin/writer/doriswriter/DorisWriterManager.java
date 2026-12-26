@@ -46,6 +46,7 @@ public class DorisWriterManager {
     private static final Logger LOG = LoggerFactory.getLogger(DorisWriterManager.class);
 
     private final DorisStreamLoadObserver visitor;
+    private final LoadReport report;
     private final DorisKey options;
     private final int taskId;
     private final AtomicLong labelSequence = new AtomicLong();
@@ -64,6 +65,7 @@ public class DorisWriterManager {
     public DorisWriterManager(DorisKey options, int taskId) {
         this.options = options;
         this.taskId = taskId;
+        this.report = new LoadReport(options, taskId);
         this.visitor = new DorisStreamLoadObserver (options);
         flushQueue = new LinkedBlockingDeque<>(options.getFlushQueueLength());
         BasicThreadFactory basicThreadFactory = BasicThreadFactory.builder().namingPattern("Doris-interval-flush").daemon(true).build();
@@ -210,6 +212,8 @@ public class DorisWriterManager {
         while ((item = flushQueue.poll()) != null) {
             if (item.getLatch() != null) {
                 item.getLatch().countDown();
+            } else {
+                report.discard(item);
             }
         }
     }
@@ -246,6 +250,7 @@ public class DorisWriterManager {
                         continue;
                     }
                     if (flushException != null) {
+                        report.discard(flushData);
                         return;
                     }
                     try {
@@ -291,29 +296,38 @@ public class DorisWriterManager {
         LOG.debug("Async stream load: rows[{}] bytes[{}] label[{}].", flushData.getRows().size(), flushData.getBytes(), flushData.getLabel());
         for (int i = 0; i <= options.getMaxRetries(); i++) {
             if (Thread.currentThread().isInterrupted()) {
+                if (i == 0) {
+                    report.discard(flushData);
+                }
                 throw new InterruptedException("Doris flush thread interrupted before stream load.");
             }
+            report.begin(flushData, i);
+            Exception failure = null;
             try {
                 // flush to Doris with stream load
                 visitor.streamLoad(flushData);
+            } catch (Exception e) {
+                failure = e;
+            }
+            report.end(flushData, i, failure);
+            if (failure == null) {
                 LOG.debug("Async stream load finished: label[{}].", flushData.getLabel());
                 return;
-            } catch (Exception e) {
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new InterruptedException("Doris flush thread interrupted during stream load.");
-                }
-                LOG.warn("Failed to flush batch data to Doris, retry times = {}", i, e);
-                boolean retryable = !(e instanceof DorisWriterException) || ((DorisWriterException) e).isRetryable();
-                if (i >= options.getMaxRetries() || !retryable) {
-                    throw new IOException(e);
-                }
-                if (e instanceof DorisWriterException && ((DorisWriterException)e).needReCreateLabel()) {
-                    String newLabel = createBatchLabel();
-                    LOG.warn("Batch label changed from [{}] to [{}]", flushData.getLabel(), newLabel);
-                    flushData.setLabel(newLabel);
-                }
-                TimeUnit.SECONDS.sleep(Math.min(i + 1, 10));
             }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("Doris flush thread interrupted during stream load.");
+            }
+            LOG.warn("Failed to flush batch data to Doris, retry times = {}", i, failure);
+            boolean retryable = !(failure instanceof DorisWriterException) || ((DorisWriterException) failure).isRetryable();
+            if (i >= options.getMaxRetries() || !retryable) {
+                throw new IOException(failure);
+            }
+            if (failure instanceof DorisWriterException && ((DorisWriterException) failure).needReCreateLabel()) {
+                String newLabel = createBatchLabel();
+                LOG.warn("Batch label changed from [{}] to [{}]", flushData.getLabel(), newLabel);
+                flushData.setLabel(newLabel);
+            }
+            TimeUnit.SECONDS.sleep(Math.min(i + 1, 10));
         }
     }
 
